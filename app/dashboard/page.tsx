@@ -2,18 +2,84 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import ProfileDropdown from "@/components/ProfileDropdown";
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [isCheckedIn, setIsCheckedIn] = useState(false);
+  const [attendanceStatus, setAttendanceStatus] = useState<
+    "not_checked_in" | "checked_in" | "checked_out"
+  >("not_checked_in");
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
+  const [checkOutTime, setCheckOutTime] = useState<string | null>(null);
+  const [totalWorkMinutes, setTotalWorkMinutes] = useState<number>(0);
+  const [elapsedTime, setElapsedTime] = useState<string>("0h 0m");
+  const [currentTime, setCurrentTime] = useState<string>("");
   const [showCheckOutReminder, setShowCheckOutReminder] = useState(false);
   const [userName, setUserName] = useState("Alex Doe");
+  const [userEmail, setUserEmail] = useState("");
+  const [userRole, setUserRole] = useState<string>("");
+  const [avatarUrl, setAvatarUrl] = useState<string>("");
+  const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const [lateCheckIns, setLateCheckIns] = useState<number>(0);
+  const [lateCheckOuts, setLateCheckOuts] = useState<number>(0);
+  const [missedCheckOuts, setMissedCheckOuts] = useState<number>(0);
+  const [performanceData, setPerformanceData] = useState<{
+    score: number;
+    breakdown: {
+      report_consistency: number;
+      task_score: number;
+      attendance_rate: number;
+      training_score: number;
+      achievement_count: number;
+    };
+  } | null>(null);
+  const [announcements, setAnnouncements] = useState<
+    Array<{
+      id: number;
+      title: string;
+      content: string;
+      created_at: string;
+    }>
+  >([]);
 
   useEffect(() => {
     // Get user info from localStorage
     const name = localStorage.getItem("userName");
+    const email = localStorage.getItem("userEmail");
+    const role = localStorage.getItem("userRole");
+    const avatar = localStorage.getItem("userAvatar") || "";
     if (name) setUserName(name);
+    if (email) setUserEmail(email);
+    if (role) setUserRole(role.toLowerCase());
+    if (avatar) setAvatarUrl(avatar);
+
+    // Fetch announcements
+    fetchAnnouncements();
+
+    // Redirect admin users to admin dashboard
+    if (
+      role?.toLowerCase() === "admin" ||
+      role?.toLowerCase() === "super_admin"
+    ) {
+      router.push("/admin");
+      return;
+    }
+
+    // Update current time every second
+    const updateCurrentTime = () => {
+      const now = new Date();
+      setCurrentTime(
+        now.toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
+    };
+
+    updateCurrentTime();
+    const timeInterval = setInterval(updateCurrentTime, 1000);
 
     // Fetch real attendance status from API
     const fetchAttendanceStatus = async () => {
@@ -31,8 +97,7 @@ export default function DashboardPage() {
         if (response.ok) {
           const data = await response.json();
 
-          const checkedIn = data.status === "checked_in";
-          setIsCheckedIn(checkedIn);
+          setAttendanceStatus(data.status);
 
           if (data.check_in_time) {
             const time = new Date(data.check_in_time).toLocaleTimeString(
@@ -45,8 +110,23 @@ export default function DashboardPage() {
             setCheckInTime(time);
           }
 
+          if (data.check_out_time) {
+            const time = new Date(data.check_out_time).toLocaleTimeString(
+              "en-US",
+              {
+                hour: "2-digit",
+                minute: "2-digit",
+              }
+            );
+            setCheckOutTime(time);
+          }
+
+          if (data.total_work_time_minutes) {
+            setTotalWorkMinutes(data.total_work_time_minutes);
+          }
+
           // Check if it's end of day (after 5 PM) and user hasn't checked out
-          if (checkedIn) {
+          if (data.status === "checked_in") {
             const now = new Date();
             const hour = now.getHours();
 
@@ -61,15 +141,141 @@ export default function DashboardPage() {
       }
     };
 
+    const fetchComplianceData = async () => {
+      try {
+        const token = localStorage.getItem("access_token");
+        if (!token) return;
+
+        const now = new Date();
+        const month = now.getMonth() + 1;
+        const year = now.getFullYear();
+
+        const response = await fetch(
+          `/api/attendance/history?month=${month}&year=${year}`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+
+          // Count late check-ins, late checkouts, and missed checkouts
+          let lateCheckInCount = 0;
+          let lateCheckOutCount = 0;
+          let missedCount = 0;
+
+          data.days.forEach((day: any) => {
+            if (day.is_late) lateCheckInCount++;
+            if (day.is_late_checkout) lateCheckOutCount++;
+            if (day.missed_checkout) missedCount++;
+          });
+
+          setLateCheckIns(lateCheckInCount);
+          setLateCheckOuts(lateCheckOutCount);
+          setMissedCheckOuts(missedCount);
+        }
+      } catch (error) {
+        console.error("Failed to fetch compliance data:", error);
+      }
+    };
+
     fetchAttendanceStatus();
+    fetchComplianceData();
+    fetchPerformanceData();
 
-    // Check every 5 minutes
-    const interval = setInterval(fetchAttendanceStatus, 5 * 60 * 1000);
+    // Check every minute
+    const statusInterval = setInterval(fetchAttendanceStatus, 60 * 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(timeInterval);
+      clearInterval(statusInterval);
+    };
   }, []);
 
+  const fetchPerformanceData = async () => {
+    try {
+      const token = localStorage.getItem("access_token");
+      if (!token) return;
+
+      console.log("Fetching performance data...");
+      const response = await fetch("/api/performance/my", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      console.log("Performance response status:", response.status);
+      if (response.ok) {
+        const data = await response.json();
+        console.log("Performance data received:", data);
+        setPerformanceData(data);
+      } else {
+        console.error(
+          "Performance API error:",
+          response.status,
+          await response.text()
+        );
+      }
+    } catch (error) {
+      console.error("Failed to fetch performance data:", error);
+    }
+  };
+
+  const fetchAnnouncements = async () => {
+    try {
+      const token = localStorage.getItem("access_token");
+      if (!token) return;
+
+      const response = await fetch("/api/announcements", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setAnnouncements(data);
+      }
+    } catch (error) {
+      console.error("Failed to fetch announcements:", error);
+    }
+  };
+
+  // Calculate elapsed time for checked-in status
+  useEffect(() => {
+    if (attendanceStatus !== "checked_in" || !checkInTime) return;
+
+    const calculateElapsed = () => {
+      const checkIn = new Date();
+      const [time, period] = checkInTime.split(" ");
+      const [hours, minutes] = time.split(":").map(Number);
+
+      let hour24 = hours;
+      if (period === "PM" && hours !== 12) hour24 += 12;
+      if (period === "AM" && hours === 12) hour24 = 0;
+
+      checkIn.setHours(hour24, minutes, 0, 0);
+
+      const now = new Date();
+      const diffMs = now.getTime() - checkIn.getTime();
+      const diffMins = Math.floor(diffMs / 60000);
+      const hrs = Math.floor(diffMins / 60);
+      const mins = diffMins % 60;
+
+      setElapsedTime(`${hrs}h ${mins}m`);
+    };
+
+    calculateElapsed();
+    const interval = setInterval(calculateElapsed, 60000);
+
+    return () => clearInterval(interval);
+  }, [attendanceStatus, checkInTime]);
+
   const handleCheckIn = async () => {
+    setIsCheckingIn(true);
     try {
       const token = localStorage.getItem("access_token");
       if (!token) {
@@ -88,7 +294,7 @@ export default function DashboardPage() {
 
       if (!response.ok) {
         // Handle IP restriction or other errors
-        alert(data.error || "Failed to check in");
+        alert(data.error || data.detail || "Failed to check in");
         return;
       }
 
@@ -98,18 +304,68 @@ export default function DashboardPage() {
         minute: "2-digit",
       });
 
-      setIsCheckedIn(true);
+      setAttendanceStatus("checked_in");
       setCheckInTime(time);
     } catch (error: any) {
       console.error("Check-in error:", error);
-      alert("Failed to check in. Please try again.");
+      alert(error.message || "Failed to check in. Please try again.");
+    } finally {
+      setIsCheckingIn(false);
     }
   };
 
-  const handleCheckOut = () => {
+  const handleCheckOut = async () => {
+    if (!confirm("Are you sure you want to check out for today?")) {
+      return;
+    }
+
+    setIsCheckingOut(true);
     setShowCheckOutReminder(false);
-    // Navigate to attendance page to check out
-    router.push("/attendance");
+
+    try {
+      const token = localStorage.getItem("access_token");
+      if (!token) {
+        alert("Please login first");
+        return;
+      }
+
+      const response = await fetch("/api/attendance/check-out", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        alert(data.error || data.detail || "Failed to check out");
+        return;
+      }
+
+      // Success - update UI
+      const time = new Date(data.check_out_at).toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      setAttendanceStatus("checked_out");
+      setCheckOutTime(time);
+
+      // Calculate total work time
+      if (data.check_in_at && data.check_out_at) {
+        const checkIn = new Date(data.check_in_at);
+        const checkOut = new Date(data.check_out_at);
+        const diffMs = checkOut.getTime() - checkIn.getTime();
+        const diffMins = Math.floor(diffMs / 60000);
+        setTotalWorkMinutes(diffMins);
+      }
+    } catch (error: any) {
+      console.error("Check-out error:", error);
+      alert(error.message || "Failed to check out. Please try again.");
+    } finally {
+      setIsCheckingOut(false);
+    }
   };
 
   return (
@@ -143,71 +399,168 @@ export default function DashboardPage() {
             </div>
             <div className="flex flex-col gap-2 mt-4">
               {/* Check-in Status Indicator */}
-              <div className="mb-2 p-3 rounded-lg bg-gradient-to-r from-primary/10 to-transparent border-l-4 border-primary">
+              <div
+                className={`mb-2 p-3 rounded-lg border-l-4 ${
+                  attendanceStatus === "checked_out"
+                    ? "bg-gradient-to-r from-purple-500/10 to-transparent border-purple-500"
+                    : attendanceStatus === "checked_in"
+                    ? "bg-gradient-to-r from-green-500/10 to-transparent border-green-500"
+                    : "bg-gradient-to-r from-orange-500/10 to-transparent border-orange-500"
+                }`}
+              >
                 <div className="flex items-center gap-2">
                   <div
-                    className={`size-2 rounded-full animate-pulse ${
-                      isCheckedIn ? "bg-green-500" : "bg-orange-500"
+                    className={`size-2 rounded-full ${
+                      attendanceStatus === "checked_in"
+                        ? "animate-pulse bg-green-500"
+                        : attendanceStatus === "checked_out"
+                        ? "bg-purple-500"
+                        : "bg-orange-500"
                     }`}
                   ></div>
                   <p className="text-xs font-semibold text-slate-700 dark:text-white">
-                    {isCheckedIn ? "Checked In" : "Not Checked In"}
+                    {attendanceStatus === "checked_out"
+                      ? "Completed"
+                      : attendanceStatus === "checked_in"
+                      ? "Checked In"
+                      : "Not Checked In"}
                   </p>
                 </div>
-                {isCheckedIn && checkInTime && (
+                {attendanceStatus === "checked_in" && checkInTime && (
                   <p className="text-xs text-slate-500 dark:text-[#92adc9] mt-1">
-                    Since {checkInTime}
+                    Since {checkInTime} • {elapsedTime}
+                  </p>
+                )}
+                {attendanceStatus === "checked_out" && (
+                  <p className="text-xs text-slate-500 dark:text-[#92adc9] mt-1">
+                    {Math.floor(totalWorkMinutes / 60)}h {totalWorkMinutes % 60}
+                    m today
                   </p>
                 )}
               </div>
+              {/* Navigation links for staff */}
+              {userRole === "staff" && (
+                <>
+                  <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/10 dark:bg-[#233648]">
+                    <span className="material-symbols-outlined text-primary text-2xl">
+                      grid_view
+                    </span>
+                    <p className="text-primary text-sm font-medium leading-normal">
+                      Dashboard
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/attendance")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-2xl">
+                      schedule
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      Attendance
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/tasks")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-2xl">
+                      task_alt
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      My Tasks
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/reports")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-2xl">
+                      description
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      My Reports
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/performance")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-2xl">
+                      analytics
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      Performance
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/messages")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  ></div>
+                </>
+              )}
 
-              <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/10 dark:bg-[#233648]">
-                <span className="material-symbols-outlined text-primary text-2xl">
-                  grid_view
-                </span>
-                <p className="text-primary text-sm font-medium leading-normal">
-                  Dashboard
-                </p>
-              </div>
-              <div
-                onClick={() => router.push("/attendance")}
-                className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
-              >
-                <span
-                  className="material-symbols-outlined text-2xl"
-                  style={{ fontVariationSettings: "'FILL' 0" }}
-                >
-                  schedule
-                </span>
-                <p className="text-sm font-medium leading-normal">Attendance</p>
-              </div>
-              <div className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer">
-                <span
-                  className="material-symbols-outlined text-2xl"
-                  style={{ fontVariationSettings: "'FILL' 0" }}
-                >
-                  group
-                </span>
-                <p className="text-sm font-medium leading-normal">Staff</p>
-              </div>
-              <div className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer">
-                <span
-                  className="material-symbols-outlined text-2xl"
-                  style={{ fontVariationSettings: "'FILL' 0" }}
-                >
-                  task_alt
-                </span>
-                <p className="text-sm font-medium leading-normal">Tasks</p>
-              </div>
-              <div className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer">
-                <span
-                  className="material-symbols-outlined text-2xl"
-                  style={{ fontVariationSettings: "'FILL' 0" }}
-                >
-                  assessment
-                </span>
-                <p className="text-sm font-medium leading-normal">Reports</p>
-              </div>
+              {/* Admin navigation items */}
+              {(userRole === "admin" || userRole === "super_admin") && (
+                <>
+                  <div
+                    onClick={() => router.push("/admin/staff")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span
+                      className="material-symbols-outlined text-2xl"
+                      style={{ fontVariationSettings: "'FILL' 0" }}
+                    >
+                      group
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      Staff Management
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/tasks")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span
+                      className="material-symbols-outlined text-2xl"
+                      style={{ fontVariationSettings: "'FILL' 0" }}
+                    >
+                      task_alt
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      All Tasks
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/admin/reports")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span
+                      className="material-symbols-outlined text-2xl"
+                      style={{ fontVariationSettings: "'FILL' 0" }}
+                    >
+                      assessment
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      All Reports
+                    </p>
+                  </div>
+                  <div
+                    onClick={() => router.push("/admin")}
+                    className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer"
+                  >
+                    <span
+                      className="material-symbols-outlined text-2xl"
+                      style={{ fontVariationSettings: "'FILL' 0" }}
+                    >
+                      admin_panel_settings
+                    </span>
+                    <p className="text-sm font-medium leading-normal">
+                      Admin Panel
+                    </p>
+                  </div>
+                </>
+              )}
               <div className="flex items-center gap-3 px-3 py-2 text-slate-500 dark:text-[#92adc9] hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded-lg cursor-pointer">
                 <span
                   className="material-symbols-outlined text-2xl"
@@ -277,14 +630,12 @@ export default function DashboardPage() {
                 notifications
               </span>
             </button>
-            <div
-              className="bg-center bg-no-repeat aspect-square bg-cover rounded-full size-10"
-              data-alt="Avatar of Alex Doe"
-              style={{
-                backgroundImage:
-                  'url("https://lh3.googleusercontent.com/aida-public/AB6AXuAAB6nTYZsoTCPPl4pf96SDrFtBygqKoUVXFU2n4VXfB8nWqE5cxLmE5-UdNiGXlP5NII5BedzcBnGRYyofnBsZSrdmHZrn-Sj1PFBD_H9O44vQ8e1bIMltZuMfmGbOa_M5FzU-REVX61JTw5Sv49GvFoc-gXOuy5ifv_NbBY38jgRNJSyNAhbdccXGDtmM7XGmLJaZGQxBj_KlGqrh0ADHvUms7-32manu2PKVDVifY7x-XhKA2qa7vzS8W5ZBBmWQ9MMjHfgteeaO")',
-              }}
-            ></div>
+            <ProfileDropdown
+              userName={userName}
+              userEmail={userEmail}
+              userRole={userRole}
+              avatarUrl={avatarUrl}
+            />
           </div>
         </header>
 
@@ -323,8 +674,84 @@ export default function DashboardPage() {
             </div>
           )}
 
+          {/* Real-Time Clock */}
+          <div className="mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary">
+                schedule
+              </span>
+              <span className="text-lg font-mono font-bold text-slate-800 dark:text-white">
+                {currentTime}
+              </span>
+            </div>
+          </div>
+
+          {/* Compliance Warnings Widget */}
+          {(lateCheckIns > 0 || lateCheckOuts > 0 || missedCheckOuts > 0) &&
+            userRole === "staff" && (
+              <div className="mb-6 rounded-lg bg-orange-500/10 border border-orange-500/30 p-4">
+                <div className="flex items-start gap-3">
+                  <span className="material-symbols-outlined text-orange-600 dark:text-orange-400 text-2xl">
+                    warning
+                  </span>
+                  <div className="flex-1">
+                    <h3 className="font-bold text-slate-900 dark:text-white mb-2">
+                      Attendance Warnings This Month
+                    </h3>
+                    <div className="space-y-2">
+                      {lateCheckIns > 0 && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="material-symbols-outlined text-orange-600 dark:text-orange-400 text-base">
+                            schedule
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300">
+                            <strong className="font-semibold">
+                              {lateCheckIns}
+                            </strong>{" "}
+                            Late Check-in{lateCheckIns > 1 ? "s" : ""}
+                          </span>
+                        </div>
+                      )}
+                      {lateCheckOuts > 0 && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="material-symbols-outlined text-yellow-600 dark:text-yellow-400 text-base">
+                            logout
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300">
+                            <strong className="font-semibold">
+                              {lateCheckOuts}
+                            </strong>{" "}
+                            Late Checkout{lateCheckOuts > 1 ? "s" : ""}
+                          </span>
+                        </div>
+                      )}
+                      {missedCheckOuts > 0 && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="material-symbols-outlined text-red-600 dark:text-red-400 text-base">
+                            error
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300">
+                            <strong className="font-semibold">
+                              {missedCheckOuts}
+                            </strong>{" "}
+                            Missed Checkout{missedCheckOuts > 1 ? "s" : ""}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => router.push("/attendance")}
+                      className="mt-3 text-xs font-semibold text-primary hover:underline"
+                    >
+                      View Full Attendance History →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
           {/* Check-in Status Banner */}
-          {!isCheckedIn && (
+          {attendanceStatus === "not_checked_in" && (
             <div className="mb-6 rounded-lg bg-blue-500/10 border border-blue-500/30 p-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <span className="material-symbols-outlined text-primary text-3xl">
@@ -341,11 +768,100 @@ export default function DashboardPage() {
               </div>
               <button
                 onClick={handleCheckIn}
-                className="flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-primary hover:bg-primary/90 rounded-lg transition-colors"
+                disabled={isCheckingIn}
+                className="flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-primary hover:bg-primary/90 disabled:bg-primary/50 disabled:cursor-not-allowed rounded-lg transition-colors"
               >
-                <span className="material-symbols-outlined text-xl">login</span>
-                Check In Now
+                {isCheckingIn ? (
+                  <>
+                    <div className="size-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    <span>Checking In...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-xl">
+                      login
+                    </span>
+                    Check In Now
+                  </>
+                )}
               </button>
+            </div>
+          )}
+
+          {/* Checked In Banner - with Check Out Button */}
+          {attendanceStatus === "checked_in" && (
+            <div className="mb-6 rounded-lg bg-green-500/10 border border-green-500/30 p-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="material-symbols-outlined text-green-600 dark:text-green-400 text-3xl">
+                  check_circle
+                </span>
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    You're checked in!
+                  </p>
+                  <p className="text-sm text-slate-600 dark:text-[#92adc9]">
+                    Checked in at {checkInTime} • Working for {elapsedTime}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleCheckOut}
+                disabled={isCheckingOut}
+                className="flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-orange-600 hover:bg-orange-700 disabled:bg-orange-600/50 disabled:cursor-not-allowed rounded-lg transition-colors"
+              >
+                {isCheckingOut ? (
+                  <>
+                    <div className="size-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    <span>Checking Out...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined text-xl">
+                      logout
+                    </span>
+                    Check Out
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Checked Out Banner - Completed */}
+          {attendanceStatus === "checked_out" && (
+            <div className="mb-6 rounded-lg bg-purple-500/10 border border-purple-500/30 p-4">
+              <div className="flex items-center gap-3 mb-2">
+                <span className="material-symbols-outlined text-purple-600 dark:text-purple-400 text-3xl">
+                  task_alt
+                </span>
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    Attendance Complete for Today
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-6 ml-12 text-sm text-slate-600 dark:text-[#92adc9]">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-base text-green-600 dark:text-green-400">
+                    login
+                  </span>
+                  <span>In: {checkInTime}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-base text-orange-600 dark:text-orange-400">
+                    logout
+                  </span>
+                  <span>Out: {checkOutTime}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-base text-primary">
+                    schedule
+                  </span>
+                  <span className="font-bold">
+                    Total: {Math.floor(totalWorkMinutes / 60)}h{" "}
+                    {totalWorkMinutes % 60}m
+                  </span>
+                </div>
+              </div>
             </div>
           )}
 
@@ -366,17 +882,27 @@ export default function DashboardPage() {
               <div className="flex items-center gap-3 p-4 rounded-lg bg-gray-50 dark:bg-[#233648]">
                 <div
                   className={`flex items-center justify-center size-12 rounded-full ${
-                    isCheckedIn ? "bg-green-500/20" : "bg-orange-500/20"
+                    attendanceStatus === "checked_out"
+                      ? "bg-purple-500/20"
+                      : attendanceStatus === "checked_in"
+                      ? "bg-green-500/20"
+                      : "bg-orange-500/20"
                   }`}
                 >
                   <span
                     className={`material-symbols-outlined text-2xl ${
-                      isCheckedIn
+                      attendanceStatus === "checked_out"
+                        ? "text-purple-600 dark:text-purple-400"
+                        : attendanceStatus === "checked_in"
                         ? "text-green-600 dark:text-green-400"
                         : "text-orange-600 dark:text-orange-400"
                     }`}
                   >
-                    {isCheckedIn ? "check_circle" : "cancel"}
+                    {attendanceStatus === "checked_out"
+                      ? "task_alt"
+                      : attendanceStatus === "checked_in"
+                      ? "check_circle"
+                      : "cancel"}
                   </span>
                 </div>
                 <div>
@@ -384,7 +910,11 @@ export default function DashboardPage() {
                     Status
                   </p>
                   <p className="text-sm font-bold text-slate-800 dark:text-white">
-                    {isCheckedIn ? "Checked In" : "Not Checked In"}
+                    {attendanceStatus === "checked_out"
+                      ? "Completed"
+                      : attendanceStatus === "checked_in"
+                      ? "Checked In"
+                      : "Not Checked In"}
                   </p>
                 </div>
               </div>
@@ -396,10 +926,18 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 dark:text-[#92adc9]">
-                    Check-in Time
+                    {attendanceStatus === "checked_out"
+                      ? "In/Out Time"
+                      : "Check-in Time"}
                   </p>
                   <p className="text-sm font-bold text-slate-800 dark:text-white">
-                    {isCheckedIn && checkInTime ? checkInTime : "--:--"}
+                    {attendanceStatus === "checked_out" &&
+                    checkInTime &&
+                    checkOutTime
+                      ? `${checkInTime} - ${checkOutTime}`
+                      : attendanceStatus === "checked_in" && checkInTime
+                      ? checkInTime
+                      : "--:--"}
                   </p>
                 </div>
               </div>
@@ -411,10 +949,18 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 dark:text-[#92adc9]">
-                    Hours Today
+                    {attendanceStatus === "checked_in"
+                      ? "Working Time"
+                      : "Hours Today"}
                   </p>
                   <p className="text-sm font-bold text-slate-800 dark:text-white">
-                    {isCheckedIn ? "0.0 hrs" : "0.0 hrs"}
+                    {attendanceStatus === "checked_out"
+                      ? `${Math.floor(totalWorkMinutes / 60)}h ${
+                          totalWorkMinutes % 60
+                        }m`
+                      : attendanceStatus === "checked_in"
+                      ? elapsedTime
+                      : "0h 0m"}
                   </p>
                 </div>
               </div>
@@ -458,14 +1004,15 @@ export default function DashboardPage() {
               </p>
               <div className="flex items-baseline gap-2">
                 <p className="text-slate-800 dark:text-white tracking-light text-4xl font-bold leading-tight truncate">
-                  78%
+                  {performanceData ? `${performanceData.score}%` : '--'}
                 </p>
                 <div className="flex gap-1 items-center">
                   <span className="material-symbols-outlined text-green-500 text-lg">
                     arrow_upward
                   </span>
                   <p className="text-green-500 text-base font-medium leading-normal">
-                    +5%
+                    {/* Example: show change if available, else placeholder */}
+                    {performanceData && performanceData.breakdown && performanceData.breakdown.task_score !== undefined ? `+${performanceData.breakdown.task_score}%` : '+0%'}
                   </p>
                   <p className="text-slate-500 dark:text-[#92adc9] text-base font-normal leading-normal">
                     This Week
@@ -525,6 +1072,174 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            {/* Performance Score Card */}
+            <div className="col-span-3 lg:col-span-1 flex flex-col gap-4 p-6 rounded-xl border border-gray-200 dark:border-[#324d67] bg-gradient-to-br from-primary/10 to-blue-500/10 dark:from-primary/20 dark:to-blue-500/20">
+              <div className="flex items-center justify-between">
+                <h3 className="text-slate-800 dark:text-white text-lg font-bold leading-normal">
+                  My Performance
+                </h3>
+                <span className="material-symbols-outlined text-primary text-3xl">
+                  emoji_events
+                </span>
+              </div>
+
+              {performanceData ? (
+                <>
+                  <div className="flex flex-col items-center justify-center py-4">
+                    <div className="relative w-32 h-32">
+                      <svg className="w-full h-full transform -rotate-90">
+                        <circle
+                          cx="64"
+                          cy="64"
+                          r="56"
+                          stroke="currentColor"
+                          strokeWidth="8"
+                          fill="none"
+                          className="text-gray-200 dark:text-gray-700"
+                        />
+                        <circle
+                          cx="64"
+                          cy="64"
+                          r="56"
+                          stroke="currentColor"
+                          strokeWidth="8"
+                          fill="none"
+                          strokeDasharray={`${2 * Math.PI * 56}`}
+                          strokeDashoffset={`${
+                            2 * Math.PI * 56 * (1 - performanceData.score / 100)
+                          }`}
+                          className="text-primary transition-all duration-1000"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center">
+                        <span className="text-3xl font-bold text-slate-800 dark:text-white">
+                          {performanceData.score.toFixed(1)}
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-[#92adc9]">
+                          Score
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-slate-600 dark:text-[#92adc9]">
+                        Reports
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-white">
+                        {performanceData.breakdown.report_consistency.toFixed(
+                          0
+                        )}
+                        %
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-slate-600 dark:text-[#92adc9]">
+                        Tasks
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-white">
+                        {performanceData.breakdown.task_score.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-slate-600 dark:text-[#92adc9]">
+                        Attendance
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-white">
+                        {performanceData.breakdown.attendance_rate.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-slate-600 dark:text-[#92adc9]">
+                        Achievements
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-white">
+                        {performanceData.breakdown.achievement_count}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      if (attendanceStatus === "checked_in") {
+                        router.push("/performance");
+                      }
+                    }}
+                    disabled={attendanceStatus !== "checked_in"}
+                    className={`w-full mt-2 px-4 py-2 rounded-lg font-medium transition-colors ${
+                      attendanceStatus === "checked_in"
+                        ? "bg-primary text-white hover:bg-primary/90 cursor-pointer"
+                        : "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                    }`}
+                  >
+                    {attendanceStatus === "checked_in"
+                      ? "View Details"
+                      : "Check In to View"}
+                  </button>
+                </>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mb-2"></div>
+                  <p className="text-sm text-slate-500 dark:text-[#92adc9]">
+                    Loading performance...
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Announcements Widget */}
+            <div className="col-span-3 lg:col-span-1 flex flex-col gap-4 p-6 rounded-xl border border-gray-200 dark:border-[#324d67] bg-white dark:bg-[#111a22]">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary">
+                    campaign
+                  </span>
+                  <h3 className="text-slate-800 dark:text-white text-lg font-bold leading-normal">
+                    Announcements
+                  </h3>
+                </div>
+                {userRole === "staff" && announcements.length > 0 && (
+                  <button
+                    onClick={() => router.push("/announcements")}
+                    className="text-xs text-primary hover:underline"
+                  >
+                    View All
+                  </button>
+                )}
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-3 max-h-[300px]">
+                {announcements.length === 0 ? (
+                  <div className="text-center py-8">
+                    <span className="material-symbols-outlined text-4xl text-gray-300 dark:text-gray-600 mb-2">
+                      campaign
+                    </span>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      No announcements yet
+                    </p>
+                  </div>
+                ) : (
+                  announcements.slice(0, 3).map((announcement) => (
+                    <div
+                      key={announcement.id}
+                      className="p-3 rounded-lg bg-gray-50 dark:bg-[#233648] hover:bg-gray-100 dark:hover:bg-[#324d67] transition-colors"
+                    >
+                      <h4 className="text-sm font-semibold text-slate-800 dark:text-white mb-1">
+                        {announcement.title}
+                      </h4>
+                      <p className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
+                        {announcement.content}
+                      </p>
+                      <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                        {new Date(announcement.created_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             {/* Quick Actions Card */}
             <div className="col-span-3 lg:col-span-1 flex flex-col gap-4 p-6 rounded-xl border border-gray-200 dark:border-[#324d67] bg-white dark:bg-[#111a22]">
               <h3 className="text-slate-800 dark:text-white text-lg font-bold leading-normal">
@@ -574,126 +1289,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Upcoming Tasks Card */}
-            <div className="col-span-3 flex flex-col gap-4 p-6 rounded-xl border border-gray-200 dark:border-[#324d67] bg-white dark:bg-[#111a22]">
-              <h3 className="text-slate-800 dark:text-white text-lg font-bold leading-normal">
-                Upcoming Tasks
-              </h3>
-              <div className="flex flex-col gap-3">
-                <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-4 p-3 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <div
-                    className="size-3 rounded-full bg-orange-400"
-                    data-alt="High priority indicator"
-                  ></div>
-                  <p className="text-slate-800 dark:text-white font-medium truncate">
-                    Finalize Q3 financial report
-                  </p>
-                  <p className="text-slate-500 dark:text-[#92adc9] text-sm">
-                    Due: Oct 28
-                  </p>
-                  <div className="flex -space-x-2">
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 1"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuD2M2hnhcWVAf9Ft3MQJFJarmSicsxqprIk4qpRyGlCrMDcffmCUfhO6G1pIX_LD1HJ9dkxpy5hbCRf_qYl6rsA_upZTFNr5GwhfG-rN0UbYBoe1YhADE-q3HIBRD8QKmiJzboW5TZFrFPoIY8WvbN0uDz-C1IKirQFFZcMWdxZzeWPybOW2uKV5AwLYFgZmI3LnznDk33xS9V354JjzClxRJaoKoWwAMaisTCufbjrKz5nmotsS6m03ddwMPSZa8QybhZzZEF3Z0Fl')",
-                      }}
-                    ></div>
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 2"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuDSW4XHCsQMII6V2xfyME2CNvRsS3MMjjP7sbvPnOh_kLPCCVvZt-trdh2NgtUr7pxI3GtyO7u1Sd_W0u17b86BfOl9RNqG5Xsjadvn2AtLvScLilnnkfgjXaff5PYiI0THqCxKxY_uWFW9bx0RTOcEY5Es5HhOFJmMoK1270aWx0dO_WOarTW3M1DMBaJl9SfodVcNdhVkve7ob2ojnr-ihr_7Qldt_tck3m5q5RM1SZj0jsZB-ypC_fQTzsS4APC-EPhew6F5qsQ9')",
-                      }}
-                    ></div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-4 p-3 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <div
-                    className="size-3 rounded-full bg-green-500"
-                    data-alt="Medium priority indicator"
-                  ></div>
-                  <p className="text-slate-800 dark:text-white font-medium truncate">
-                    Onboard new marketing intern
-                  </p>
-                  <p className="text-slate-500 dark:text-[#92adc9] text-sm">
-                    Due: Oct 30
-                  </p>
-                  <div className="flex -space-x-2">
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 1"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuB7Fbr0gzB3R8PiN-EqmZplkbx9-ZQGoFjx8jJN3VrBcPqJlou7SqMtEgaSZTE8klT5RPfQa7QduhsJiUhJe4Aoe-HQgQcDcDHM8Foxqk_2gPSS2Z5_LT18PSER5ddKbT-4vx6k5MW0DhmR3YoJ31EOZAq6yb9Vm5mJZ4Bymz3psrMKp15Bq2UbthbH-h3Q9aR8udpK0eR38q3NTHa3FxUh8_fwjf5tNM7bMlFgsldJZJYO9N5SQpZM9jYR4cKbQYTuCxAcTBHyUtjm')",
-                      }}
-                    ></div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-4 p-3 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <div
-                    className="size-3 rounded-full bg-orange-400"
-                    data-alt="High priority indicator"
-                  ></div>
-                  <p className="text-slate-800 dark:text-white font-medium truncate">
-                    Prepare presentation for client meeting
-                  </p>
-                  <p className="text-slate-500 dark:text-[#92adc9] text-sm">
-                    Due: Nov 02
-                  </p>
-                  <div className="flex -space-x-2">
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 1"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuC6Cl0ezI6bImlj2eymGzuR_pOW_ZKbi9D6qvJyufNv0Hgbq6WovyXub-W_wze3dlKVU3powCTcwWYOmfmVRMfjU-WXJ1sXzhGnO386GWRuEsKFTyGftndt9uaJknMuXbxGpI7TkNheTrjwyJJidQngx_VQqEZ5F9_RqUmLDATFKBVqKQCf3GCXwiSWnYkxeYf6YSjAt2Tf1Lq0tTC0AwiBj5oKWlenVRtbplqCKfDuwrdUTYGtXfDs_6WLGAABW5vMdaIsU-1DaUtM')",
-                      }}
-                    ></div>
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 2"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuDG8RFWDlesXctojsMFe7QgpwJgYVdzvAO-sHIl8bkSW70emvjK6bGbPEvm5rdeEUtZaEdHQod4CWRKEr29rtZs7nl5_PRHEPgF_ktnv_M8mBEdJ5cyHjGGLG1ixgWpOjTRnz8bp8D-X3oo9P_ehwSLWOYCfNT497RJjJcxmMdBvH5vrRrcKcf4gA76Oho1fffVsYnlxnyQPJsrFfiwbTrcgHqLjSK9SfCFIIooCfTh2ZmIF29H1gH0EHQGlt4gCq1BedMZlI1yrMDD')",
-                      }}
-                    ></div>
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 3"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuCy6adsfJbz2-IwbRQwwSanK0_-yR2Sn4Z9V5dRLqZUJC1CGFWv00FexaYriFZRI6iywcHttC7JFSUIlNDIs7aa_Kkcpq39kD7vOi411Iwkn2MYhW5DnnnYw_2N4X5pSkDXg6Hnv44x1Ixwnt82Vcs_unBwLh5IjZ9H5JNxRmPTeXK1upx6q7GMRZgSlLDOKuU4Z1w46RbZ0488GDiue4r6zZFekcRSFT8hTqtEUT5rGYoUUXwT86S4TaVGGN5EwRqzCpH8FneHKGfn')",
-                      }}
-                    ></div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-4 p-3 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <div
-                    className="size-3 rounded-full bg-gray-400"
-                    data-alt="Low priority indicator"
-                  ></div>
-                  <p className="text-slate-800 dark:text-white font-medium truncate">
-                    Update software licenses
-                  </p>
-                  <p className="text-slate-500 dark:text-[#92adc9] text-sm">
-                    Due: Nov 15
-                  </p>
-                  <div className="flex -space-x-2">
-                    <div
-                      className="size-8 rounded-full bg-cover bg-center border-2 border-white dark:border-[#111a22]"
-                      data-alt="Avatar of team member 1"
-                      style={{
-                        backgroundImage:
-                          "url('https://lh3.googleusercontent.com/aida-public/AB6AXuDK8YMgm5KYCUS3fERFETV-UW1IUQ3fwo-D3OvfQWXAAFz-X70vodXBJ4UnZteviNiFZKl8Yuxnyjyj_dDxsTUlyCrApYVdN5IkXitO4brCl-0zs1-_jykMRURuQaur_OjL5XJELRNziqI2h4X2yvHAniBe-6CUdA3871Hn9ejfayzUFMcdJ4Ikpbmb_r1Ezd4Ilcl63U6z4zutWoQJ7_SvsryzPMJfoiuEcl4dGANHHAmEoyeBlIUEC3tNkS63gzQbF9VHRUPyXN2N')",
-                      }}
-                    ></div>
-                  </div>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </main>

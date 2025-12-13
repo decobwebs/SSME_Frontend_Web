@@ -13,12 +13,21 @@ export async function POST(request: NextRequest) {
 
     const apiUrl = `${process.env.NEXT_PUBLIC_API_BASE_URL}/attendance/check-in`;
 
+    // Extract client's real IP address
+    const forwardedFor = request.headers.get("x-forwarded-for");
+    const realIP = request.headers.get("x-real-ip");
+    const clientIP = forwardedFor?.split(",")[0].trim() || realIP || "unknown";
+
+    console.log("Client IP detected:", clientIP);
+
     const response = await fetch(apiUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: authHeader,
+        "X-Real-IP": clientIP,
       },
+      signal: AbortSignal.timeout(60000),
     });
 
     const data = await response.json();

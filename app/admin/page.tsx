@@ -1,6 +1,114 @@
 "use client";
 
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import ProfileDropdown from "@/components/ProfileDropdown";
+import { TaskCompletionBar, ReportStatusDoughnut } from "./ChartComponents";
+
+interface DashboardData {
+  total_staff: number;
+  active_staff: number;
+  total_tasks: number;
+  active_tasks: number;
+  completed_tasks: number;
+  pending_tasks: number;
+  overdue_tasks: number;
+  total_reports: number;
+  pending_reports: number;
+  approved_reports: number;
+  rejected_reports: number;
+  task_completion_by_month: number[];
+  attendance_today: {
+    present: number;
+    absent: number;
+    late: number;
+  };
+}
+
 export default function AdminDashboard() {
+  const router = useRouter();
+  const [userName, setUserName] = useState<string>("");
+  const [userEmail, setUserEmail] = useState<string>("");
+  const [userRole, setUserRole] = useState<string>("");
+  const [dashboardData, setDashboardData] = useState<DashboardData | null>(
+    null
+  );
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Get user info
+    const name = localStorage.getItem("userName");
+    const email = localStorage.getItem("userEmail");
+    const role = localStorage.getItem("userRole")?.toLowerCase();
+    if (name) setUserName(name);
+    if (email) setUserEmail(email);
+    if (role) setUserRole(role);
+
+    // Check if user is admin
+    if (role !== "admin" && role !== "super_admin") {
+      alert("Access denied. Admin privileges required.");
+      router.push("/dashboard");
+      return;
+    }
+    fetchDashboardData();
+  }, []);
+
+  const fetchDashboardData = async () => {
+    try {
+      const token = localStorage.getItem("access_token");
+      if (!token) {
+        router.push("/");
+        return;
+      }
+
+      const response = await fetch("/api/admin/dashboard", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setDashboardData(data);
+      } else {
+        setError("Failed to load dashboard data");
+      }
+    } catch (error) {
+      console.error("Error fetching dashboard:", error);
+      setError("Error loading dashboard");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="flex items-center gap-2">
+          <div className="size-5 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
+          <span className="text-text-primary">Loading dashboard...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="text-center">
+          <p className="text-red-500 text-xl mb-4">{error}</p>
+          <button
+            onClick={fetchDashboardData}
+            className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex min-h-screen w-full">
       {/* SideNavBar */}
@@ -46,10 +154,17 @@ export default function AdminDashboard() {
             </a>
             <a
               className="flex items-center gap-3 px-3 py-2 rounded-lg text-text-secondary-light dark:text-text-secondary-dark hover:bg-primary/10 hover:text-primary"
-              href="#"
+              href="/admin/staff"
             >
               <span className="material-symbols-outlined">group</span>
               <p className="text-sm font-medium">Staff</p>
+            </a>
+            <a
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-text-secondary-light dark:text-text-secondary-dark hover:bg-primary/10 hover:text-primary"
+              href="/admin/attendance"
+            >
+              <span className="material-symbols-outlined">schedule</span>
+              <p className="text-sm font-medium">Attendance</p>
             </a>
             <a
               className="flex items-center gap-3 px-3 py-2 rounded-lg text-text-secondary-light dark:text-text-secondary-dark hover:bg-primary/10 hover:text-primary"
@@ -60,7 +175,7 @@ export default function AdminDashboard() {
             </a>
             <a
               className="flex items-center gap-3 px-3 py-2 rounded-lg text-text-secondary-light dark:text-text-secondary-dark hover:bg-primary/10 hover:text-primary"
-              href="#"
+              href="/admin/reports"
             >
               <span className="material-symbols-outlined">assessment</span>
               <p className="text-sm font-medium">Reports</p>
@@ -118,14 +233,11 @@ export default function AdminDashboard() {
                 notifications
               </span>
             </button>
-            <div
-              className="bg-center bg-no-repeat aspect-square bg-cover rounded-full size-10"
-              data-alt="Admin avatar"
-              style={{
-                backgroundImage:
-                  'url("https://lh3.googleusercontent.com/aida-public/AB6AXuB0CKLFiSVRi05gCgBzDsobzJ5q4nUMk9wjBQFVcTlErRtN9Tc1d-Qyz7c_K0OH5sLhAsyVhNfCw5dClPCWefkENFdV9gzV7YuGIyZFMaulpDsMT5Spiah4_kWWMtxbNrUGKqCd-23dKuCMhQvt0FLM81PAiXmPknTeGYhUdwyWdcGpGTbC3kP6S1JUKw2YRAVY3bXIrnGoWA-YrjuSZgPt8TlfwJRnGb-DP-5smkHT8OruCmeGuTwz998gvPt8v6271I6Kn15xrYjl");',
-              }}
-            ></div>
+            <ProfileDropdown
+              userName={userName}
+              userEmail={userEmail}
+              userRole={userRole}
+            />
           </div>
         </header>
 
@@ -163,7 +275,10 @@ export default function AdminDashboard() {
                 Total Staff
               </p>
               <p className="text-text-primary-light dark:text-text-primary-dark text-3xl font-bold">
-                125
+                {dashboardData?.total_staff || 0}
+              </p>
+              <p className="text-green-500 text-xs mt-1">
+                {dashboardData?.active_staff || 0} Active
               </p>
             </div>
             <div className="flex flex-col gap-2 rounded-xl p-6 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark">
@@ -171,7 +286,10 @@ export default function AdminDashboard() {
                 Active Tasks
               </p>
               <p className="text-text-primary-light dark:text-text-primary-dark text-3xl font-bold">
-                32
+                {dashboardData?.active_tasks || 0}
+              </p>
+              <p className="text-text-secondary-light dark:text-text-secondary-dark text-xs mt-1">
+                {dashboardData?.completed_tasks || 0} Completed
               </p>
             </div>
             <div className="flex flex-col gap-2 rounded-xl p-6 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark">
@@ -179,14 +297,22 @@ export default function AdminDashboard() {
                 Pending Reports
               </p>
               <p className="text-text-primary-light dark:text-text-primary-dark text-3xl font-bold">
-                8
+                {dashboardData?.pending_reports || 0}
+              </p>
+              <p className="text-text-secondary-light dark:text-text-secondary-dark text-xs mt-1">
+                {dashboardData?.total_reports || 0} Total
               </p>
             </div>
             <div className="flex flex-col gap-2 rounded-xl p-6 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark">
               <p className="text-text-secondary-light dark:text-text-secondary-dark text-sm font-medium">
                 Overdue Tasks
               </p>
-              <p className="text-red-500 text-3xl font-bold">3</p>
+              <p className="text-red-500 text-3xl font-bold">
+                {dashboardData?.overdue_tasks || 0}
+              </p>
+              <p className="text-text-secondary-light dark:text-text-secondary-dark text-xs mt-1">
+                Requires attention
+              </p>
             </div>
           </div>
 
@@ -197,25 +323,31 @@ export default function AdminDashboard() {
               <h3 className="text-text-primary-light dark:text-text-primary-dark text-lg font-bold">
                 Task Completion Rate
               </h3>
-              <div className="h-64 flex items-center justify-center">
-                <img
-                  alt="A bar chart showing task completion rates from January to June."
-                  className="w-full h-full object-contain"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuDBqbKFQSSpR9ab_RypbXojk8cl5tXKykW8jUhRAvDeYmwyYfdMw9VrOhh2K0YznzLXLzMj1XkEZishegNyGLJfqUvrFs2-JPXZ0iZok6Q5ZQ8Fs4H4qedV6C5xHFCThLvRY4cYImVKD6_1cudeyd9U1se3I2IpOOkNTjruKyj9mmbvu6ZsFHGHP29AKQ2XgwXcV15HbbZdtUIWU6gPyegHuHzeIwfr3kkS9YiVd3R_P__baUYJQFarpT5gi1JDtx_NMSBaEi8pXQ2m"
-                />
-              </div>
+                <div className="h-64 flex items-center justify-center">
+                  <TaskCompletionBar
+                    data={{
+                      labels: ["Jan", "Feb", "Mar", "Apr", "May", "Jun"],
+                      values: dashboardData?.task_completion_by_month || [0, 0, 0, 0, 0, 0],
+                    }}
+                  />
+                </div>
             </div>
 
             {/* Report Statuses Chart */}
-            <div className="flex flex-col gap-4 rounded-xl p-6 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark">
-              <h3 className="text-text-primary-light dark:text-text-primary-dark text-lg font-bold">
+            <div className="flex flex-col gap-4 rounded-xl p-6 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark h-full justify-center items-center">
+              <h3 className="text-text-primary-light dark:text-text-primary-dark text-lg font-bold text-center w-full">
                 Report Statuses
               </h3>
-              <div className="flex-1 flex items-center justify-center">
-                <img
-                  alt="A doughnut chart showing report statuses: 60% Approved, 30% Pending, 10% Rejected."
-                  className="max-w-full h-auto"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuBH_Bj9rIYYuOwa4n8h3Uz4DNG6SdVXSSeShrmWhlpLAlfNi4axB3Q941grSmw7G1ip720BoU4IWMcc2zGaflX0KwCivhUZw5BCXWyTY16ki6PiiQm-XtOQpSGtUEhKmOMx8huW0xJR7QinG2H4iJB7DHfIcKHPRIK-hjCodeIbI_j5-ZdKxOY0U0JLT-W3urEf0iMS23u081DGFHl1tCMlVw3tuFRm91p6MWPW7yuMtN_m5dauqA_kTsa3G0B6eJR4XgNQbHYFoUE7"
+              <div className="flex-1 w-full flex items-center justify-center">
+                <ReportStatusDoughnut
+                  data={{
+                    labels: ["Approved", "Pending", "Rejected"],
+                    values: [
+                      dashboardData?.approved_reports || 0,
+                      dashboardData?.pending_reports || 0,
+                      dashboardData?.rejected_reports || 0,
+                    ],
+                  }}
                 />
               </div>
             </div>

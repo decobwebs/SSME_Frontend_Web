@@ -15,6 +15,7 @@ export async function POST(request: NextRequest) {
         accept: "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
     });
 
     const data = await response.json();
