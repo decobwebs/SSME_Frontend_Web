@@ -11,6 +11,11 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const router = useRouter();
 
+  // Redirect /login to / if accessed directly
+  if (typeof window !== "undefined" && window.location.pathname === "/login") {
+    window.location.replace("/");
+  }
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
@@ -19,8 +24,6 @@ export default function LoginPage() {
     try {
       // Use Next.js API route as proxy to avoid CORS issues
       const apiUrl = "/api/auth/login";
-
-      console.log("Attempting login with:", { email: username });
 
       const response = await fetch(apiUrl, {
         method: "POST",
@@ -34,8 +37,6 @@ export default function LoginPage() {
         }),
       });
 
-      console.log("Response status:", response.status);
-
       const data = await response.json();
 
       if (!response.ok) {
@@ -43,8 +44,6 @@ export default function LoginPage() {
           data.error || `Login failed with status ${response.status}`
         );
       }
-
-      console.log("Login successful, user role:", data.user.role);
 
       // Store authentication tokens and user data
       localStorage.setItem("access_token", data.access_token);
@@ -64,11 +63,7 @@ export default function LoginPage() {
         router.push("/dashboard");
       }
     } catch (err: any) {
-      console.error("Login error:", err);
-
-      // Better error messages
       let errorMessage = "Invalid credentials. Please try again.";
-
       if (err.message === "Failed to fetch") {
         errorMessage =
           "Cannot connect to server. Please check your internet connection or try again later.";
@@ -77,7 +72,6 @@ export default function LoginPage() {
       } else if (err.message) {
         errorMessage = err.message;
       }
-
       setError(errorMessage);
     } finally {
       setIsLoading(false);
